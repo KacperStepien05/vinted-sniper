@@ -11,7 +11,7 @@ I resell clothes on Vinted. Good items at low prices are usually gone within min
 
 ## Features
 
-- Checks Vinted every 30 s - 5 min (configurable)
+- Checks Vinted every 2:15 min
 - Filters by category, search text, condition and price range (sent to Vinted's search)
 - Extra exact filters for **brand** and **size**, done locally in the bot
 - Posts each new match as a Discord embed: title, price, condition, brand, size, photo and a link
