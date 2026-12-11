@@ -6,6 +6,7 @@
 import asyncio
 import logging
 import os
+import time
 from datetime import datetime, timezone
 
 import discord
@@ -85,6 +86,7 @@ session.headers.update({
 seen_ids = set()
 first_check = True
 
+pause_until = 0
 
 def refresh_token():
     # the Vinted homepage gives an anonymous access_token_web cookie
@@ -104,6 +106,7 @@ def refresh_token():
 
 
 def fetch_items():
+    global pause_until
     # downloads the newest listings that match SEARCH_PARAMS
     try:
         response = session.get(VINTED_API_URL, params=SEARCH_PARAMS, timeout=15)
@@ -112,6 +115,12 @@ def fetch_items():
         if response.status_code in (401, 403):
             refresh_token()
             response = session.get(VINTED_API_URL, params=SEARCH_PARAMS, timeout=15)
+
+        if response.status_code == 429:
+            wait = int(response.headers.get("Retry-After", 300))
+            pause_until = time.time() + wait
+            log.warning(f"Rate limited, pausing for {wait}s")
+            return []
 
         if not response.ok:
             log.error(f"Vinted returned status {response.status_code}")
@@ -231,13 +240,17 @@ async def on_ready():
     # runs once when the bot connects to Discord
     log.info(f"Logged in as {bot.user}, checking every {CHECK_INTERVAL}s")
     await asyncio.to_thread(refresh_token)
-    check_vinted.start()
+    if not check_vinted.is_running():
+        check_vinted.start()
 
 
 @tasks.loop(seconds=CHECK_INTERVAL)
 async def check_vinted():
     # runs every CHECK_INTERVAL seconds
     global first_check
+
+    if time.time() < pause_until:
+        return
 
     channel = bot.get_channel(DISCORD_CHANNEL_ID)
     if channel is None:
@@ -258,6 +271,8 @@ async def check_vinted():
     # first check: only remember what is already there
     # without this the bot would send ~96 old listings at once
     if first_check:
+        if not items:
+            return
         first_check = False
         log.info(f"First check: remembered {len(new_items)} existing listings")
         return
