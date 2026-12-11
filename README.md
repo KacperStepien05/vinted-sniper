@@ -43,8 +43,8 @@ I resell clothes on Vinted. Good items at low prices are usually gone within min
 ### 1. Install
 
 ```bash
-git clone https://github.com/KacperStepien05/<repo-name>.git
-cd <repo-name>
+git clone https://github.com/KacperStepien05/vinted-sniper.git
+cd vinted-sniper
 pip install -r requirements.txt
 ```
 
