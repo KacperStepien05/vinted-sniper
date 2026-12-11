@@ -27,6 +27,10 @@ EDITABLE_KEYS = [
     "CHECK_INTERVAL",
 ]
 
+STATIC_FILES = {
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/script.js": ("script.js", "application/javascript; charset=utf-8"),
+}
 
 def read_env():
     # reads .env into a dict, for example {"PRICE_TO": "300"}
@@ -59,7 +63,6 @@ def write_env(values):
 class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
-        # GET /config -> current settings as JSON, so the page can show them
         if self.path == "/config":
             current = read_env()
             settings = {}
@@ -69,12 +72,18 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, settings)
             return
 
-        # any other GET -> the settings page itself
-        html = HTML_PATH.read_text(encoding="utf-8")
+        if self.path in STATIC_FILES:
+            filename, content_type = STATIC_FILES[self.path]
+            self.send_file(FOLDER / filename, content_type)
+            return
+
+        self.send_file(HTML_PATH, "text/html; charset=utf-8")
+
+    def send_file(self, path, content_type):
         self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.end_headers()
-        self.wfile.write(html.encode("utf-8"))
+        self.wfile.write(path.read_bytes())
 
     def do_POST(self):
         # POST /save -> save the settings from the page into .env
