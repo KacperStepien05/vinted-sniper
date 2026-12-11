@@ -1,13 +1,36 @@
-// Vinted category ids
-const CATEGORIES = [
-  { label: "Women", value: "1231" },
-  { label: "Men", value: "1904" },
-  { label: "Kids", value: "1389" },
-  { label: "Home", value: "1612" },
-  { label: "Electronics", value: "2462" },
-  { label: "Entertainment", value: "2094" },
-  { label: "Sport", value: "1397" },
-  { label: "Hobby", value: "2309" },
+const CATEGORY_GROUPS = [
+  {
+    label: "Men",
+    categories: [
+      { label: "All men", value: "5" },
+      { label: "Clothing", value: "2050" },
+      { label: "Jackets & coats", value: "1206" },
+      { label: "Hoodies & sweaters", value: "79" },
+      { label: "T-shirts & tops", value: "76" },
+      { label: "Trousers", value: "34" },
+      { label: "Jeans", value: "257" },
+      { label: "Shorts", value: "80" },
+      { label: "Suits & blazers", value: "32" },
+      { label: "Shoes", value: "1231" },
+      { label: "Accessories", value: "82" },
+    ],
+  },
+  {
+    label: "Women",
+    categories: [
+      { label: "All women", value: "1904" },
+      { label: "Clothing", value: "4" },
+      { label: "Jackets & coats", value: "1037" },
+      { label: "Hoodies & sweaters", value: "13" },
+      { label: "T-shirts & tops", value: "12" },
+      { label: "Trousers & leggings", value: "9" },
+      { label: "Jeans", value: "183" },
+      { label: "Dresses", value: "10" },
+      { label: "Skirts", value: "11" },
+      { label: "Shoes", value: "16" },
+      { label: "Bags", value: "19" },
+    ],
+  },
 ];
 
 const BRAND_GROUPS = [
@@ -49,9 +72,31 @@ let customBrands = [];
 let interval = "60";
 
 
-// draws a row of clickable chips
-// isActive -> should this chip be highlighted
-// onClick  -> what happens when it's clicked
+function renderCategories() {
+  const container = document.getElementById("categories");
+  container.innerHTML = "";
+
+  for (const group of CATEGORY_GROUPS) {
+    const label = document.createElement("div");
+    label.className = "group-label";
+    label.textContent = group.label;
+    container.appendChild(label);
+
+    const chips = document.createElement("div");
+    chips.className = "chips";
+
+    for (const category of group.categories) {
+      const chip = document.createElement("div");
+      chip.className = selected.categories.has(category.value) ? "chip active" : "chip";
+      chip.textContent = category.label;
+      chip.onclick = () => toggle(selected.categories, category.value);
+      chips.appendChild(chip);
+    }
+
+    container.appendChild(chips);
+  }
+}
+
 function renderChips(containerId, options, isActive, onClick) {
   const container = document.getElementById(containerId);
   container.innerHTML = "";
@@ -107,7 +152,7 @@ function renderBrands() {
 }
 
 function renderAll() {
-  renderChips("categories", CATEGORIES, v => selected.categories.has(v), v => toggle(selected.categories, v));
+  renderCategories();
   renderChips("conditions", CONDITIONS, v => selected.conditions.has(v), v => toggle(selected.conditions, v));
 
   const sizeOptions = SIZES.map(s => ({ label: s, value: s }));
@@ -148,7 +193,7 @@ document.getElementById("custom-brand").addEventListener("keydown", event => {
 
 // "a, b, c" -> ["a", "b", "c"]
 function splitList(text) {
-  return text
+  return (text || "")
     .split(",")
     .map(part => part.trim())
     .filter(part => part !== "");
@@ -159,7 +204,7 @@ async function load() {
   const response = await fetch("/config");
   const config = await response.json();
 
-  document.getElementById("search-text").value = config.SEARCH_TEXT;
+  document.getElementById("search-text").value = config.SEARCH_TEXT || "";
   document.getElementById("price-from").value = config.PRICE_FROM || "0";
   document.getElementById("price-to").value = config.PRICE_TO || "300";
   interval = config.CHECK_INTERVAL || "60";

@@ -14,10 +14,8 @@ import requests
 from discord.ext import tasks
 from dotenv import load_dotenv
 
-# load variables from .env into os.environ
 load_dotenv()
 
-# show time and level in every log line
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
@@ -44,7 +42,9 @@ DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
 DISCORD_CHANNEL_ID = int(os.getenv("DISCORD_CHANNEL_ID", "0"))
 VINTED_URL = os.getenv("VINTED_BASEURL", "https://www.vinted.pl")
 VINTED_API_URL = os.getenv("VINTED_API_URL", "https://api.vinted.pl/svc-catalogue/items")
-CHECK_INTERVAL = int(os.getenv("CHECK_INTERVAL", "60"))
+CHECK_INTERVAL = int(os.getenv("CHECK_INTERVAL", "30"))
+MAX_PAGES = int(os.getenv("MAX_PAGES", "5"))
+PER_PAGE = 96
 
 SEARCH_TEXT = os.getenv("SEARCH_TEXT", "")
 CATALOG_IDS = os.getenv("CATALOG_IDS", "")
@@ -56,7 +56,24 @@ PRICE_TO = os.getenv("PRICE_TO", "300")
 BRANDS = read_list("BRANDS")
 SIZES = read_list("SIZES")
 
-# filters that are sent to Vinted
+# Vinted status ids -> Polish names
+CONDITION_BY_ID = {
+    6: "Nowy z metką",
+    1: "Nowy bez metki",
+    2: "Bardzo dobry",
+    3: "Dobry",
+    4: "Zadowalający",
+}
+
+# the API writes the condition text in French, so translate it as a fallback
+CONDITION_BY_TEXT = {
+    "neuf avec étiquette": "Nowy z metką",
+    "neuf sans étiquette": "Nowy bez metki",
+    "très bon état": "Bardzo dobry",
+    "bon état": "Dobry",
+    "satisfaisant": "Zadowalający",
+}
+
 # since September 2026 Vinted calls the id filters attribute_ids[...]
 search_params = {
     "search_text": SEARCH_TEXT,
@@ -65,7 +82,7 @@ search_params = {
     "price_from": PRICE_FROM,
     "price_to": PRICE_TO,
     "order": "newest_first",
-    "per_page": "96",
+    "per_page": str(PER_PAGE),
 }
 
 # remove empty filters, the new API returns an error for them
@@ -85,8 +102,8 @@ session.headers.update({
 # ids of listings the bot already saw, so it doesn't send them twice
 seen_ids = set()
 first_check = True
-
 pause_until = 0
+
 
 def refresh_token():
     # the Vinted homepage gives an anonymous access_token_web cookie
@@ -105,32 +122,63 @@ def refresh_token():
         log.error(f"Could not get Vinted token: {error}")
 
 
-def fetch_items():
+def fetch_page(page):
+    # returns the listings from one page, or None if something went wrong
     global pause_until
-    # downloads the newest listings that match SEARCH_PARAMS
+    params = {**SEARCH_PARAMS, "page": page}
+
     try:
-        response = session.get(VINTED_API_URL, params=SEARCH_PARAMS, timeout=15)
+        response = session.get(VINTED_API_URL, params=params, timeout=15)
 
         # 401 / 403 means the token expired, so get a new one and try again once
         if response.status_code in (401, 403):
             refresh_token()
-            response = session.get(VINTED_API_URL, params=SEARCH_PARAMS, timeout=15)
+            response = session.get(VINTED_API_URL, params=params, timeout=15)
 
         if response.status_code == 429:
-            wait = int(response.headers.get("Retry-After", 300))
+            try:
+                wait = int(response.headers.get("Retry-After", 300))
+            except ValueError:
+                wait = 300
             pause_until = time.time() + wait
             log.warning(f"Rate limited, pausing for {wait}s")
-            return []
+            return None
 
         if not response.ok:
             log.error(f"Vinted returned status {response.status_code}")
-            return []
+            return None
 
         return response.json().get("items", [])
 
     except requests.RequestException as error:
-        log.error(f"Could not fetch items: {error}")
-        return []
+        log.error(f"Could not fetch page {page}: {error}")
+        return None
+
+
+def fetch_items(max_pages):
+    # Vinted adds new listings in batches every ~2 min,
+    # so one batch can have more than 96 new ones.
+    # keep loading pages until we reach listings we already saw
+    all_items = []
+
+    for page in range(1, max_pages + 1):
+        items = fetch_page(page)
+        if not items:
+            break
+
+        all_items.extend(items)
+
+        if any(str(item.get("id")) in seen_ids for item in items):
+            break
+        if len(items) < PER_PAGE:
+            break
+        if page == max_pages and max_pages > 1:
+            log.warning(f"Reached {max_pages} pages, some listings may be missed")
+            break
+
+        time.sleep(1)
+
+    return all_items
 
 
 def get_price(item):
@@ -143,10 +191,23 @@ def get_price(item):
     return float(price)
 
 
+def get_condition(item, text):
+    # status id works in every language, the text is only a fallback
+    status_id = item.get("status_id")
+
+    if status_id is not None:
+        try:
+            return CONDITION_BY_ID.get(int(status_id), text)
+        except (TypeError, ValueError):
+            pass
+
+    return CONDITION_BY_TEXT.get(text.lower(), text)
+
+
 def get_details(item):
     # brand, size and condition are inside item_box, for example:
     #   first_line  -> "Carhartt"
-    #   second_line -> "W27 | FR 36 · Bardzo dobry"   (size · condition)
+    #   second_line -> "W27 | FR 36 · Très bon état"   (size · condition)
     item_box = item.get("item_box") or {}
     brand = (item_box.get("first_line") or "").strip()
 
@@ -158,7 +219,7 @@ def get_details(item):
         size = ""
         condition = second_line
 
-    return brand, size.strip(), condition.strip()
+    return brand, size.strip(), get_condition(item, condition.strip())
 
 
 def get_item_url(item):
@@ -181,7 +242,6 @@ def get_photo_url(item):
 
 
 def matches_filters(item):
-    # my own filters: exact brand and size
     brand, size, condition = get_details(item)
 
     if BRANDS and brand.lower() not in BRANDS:
@@ -203,7 +263,6 @@ def matches_filters(item):
 
 
 def build_embed(item):
-    # builds the Discord message card for one listing
     brand, size, condition = get_details(item)
 
     embed = discord.Embed(
@@ -215,7 +274,6 @@ def build_embed(item):
 
     embed.add_field(name="Price", value=f"{get_price(item):.0f} zł", inline=True)
 
-    # only add fields that have a value
     if condition:
         embed.add_field(name="Condition", value=condition, inline=True)
     if brand:
@@ -237,7 +295,6 @@ bot = discord.Client(intents=intents)
 
 @bot.event
 async def on_ready():
-    # runs once when the bot connects to Discord
     log.info(f"Logged in as {bot.user}, checking every {CHECK_INTERVAL}s")
     await asyncio.to_thread(refresh_token)
     if not check_vinted.is_running():
@@ -246,7 +303,6 @@ async def on_ready():
 
 @tasks.loop(seconds=CHECK_INTERVAL)
 async def check_vinted():
-    # runs every CHECK_INTERVAL seconds
     global first_check
 
     if time.time() < pause_until:
@@ -257,9 +313,12 @@ async def check_vinted():
         log.error("Discord channel not found, check DISCORD_CHANNEL_ID")
         return
 
+    # first check only needs page 1, there is nothing to compare with yet
+    max_pages = 1 if first_check else MAX_PAGES
+
     # requests is not async, so it runs in a separate thread
     # otherwise the whole bot would freeze while waiting for Vinted
-    items = await asyncio.to_thread(fetch_items)
+    items = await asyncio.to_thread(fetch_items, max_pages)
 
     new_items = []
     for item in items:
